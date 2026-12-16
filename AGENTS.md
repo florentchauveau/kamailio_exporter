@@ -37,6 +37,11 @@ in tests. `promslog.New()` returns a `*slog.Logger`, so fields typed
   arguments (groups need a trailing colon, e.g. `script:`) and returns
   `group.name` keys (dot-separated). A `[500, message]` pair is an
   error response, handled before method parsing.
+- `databaseMethods` (`ul.db_contacts`) make kamailio query its database:
+  they run last and their failure never fails the scrape (`kamailio_up`
+  stays 1, the metric is missing). `ul.db_users` is not implemented: it
+  counts `DISTINCT username, domain`, so it returns 0 when `domain` is
+  NULL (usrloc `use_domain=0`).
 - `fetchBINRPC` is variadic: method first, then RPC arguments.
 
 ## Tests

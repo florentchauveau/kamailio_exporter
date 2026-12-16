@@ -487,6 +487,97 @@ func TestCollectorScrapeStatsFetch(t *testing.T) {
 	}
 }
 
+func TestCollectorScrapeUsrlocDBContacts(t *testing.T) {
+	encode := func(values ...any) []byte {
+		var payload bytes.Buffer
+
+		for _, value := range values {
+			var record *binrpc.Record
+			var err error
+
+			switch v := value.(type) {
+			case int:
+				record, err = binrpc.CreateRecord(v)
+			case string:
+				record, err = binrpc.CreateRecord(v)
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err = record.Encode(&payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		return payload.Bytes()
+	}
+
+	uptime := encodeStructPayload(t, []kv{{"uptime", 42}})
+
+	up := `
+		# HELP kamailio_core_uptime_uptime_total Uptime in seconds.
+		# TYPE kamailio_core_uptime_uptime_total counter
+		kamailio_core_uptime_uptime_total 42
+		# HELP kamailio_up Was the last scrape successful.
+		# TYPE kamailio_up gauge
+		kamailio_up 1
+	`
+	contacts := `
+		# HELP kamailio_ul_db_contacts_active Contacts not expired in the usrloc database table.
+		# TYPE kamailio_ul_db_contacts_active gauge
+		kamailio_ul_db_contacts_active{table="location"} 71
+	`
+
+	tests := []struct {
+		name     string
+		payloads map[string][]byte
+		expected string
+	}{
+		{
+			name:     "success",
+			payloads: map[string][]byte{"core.uptime": uptime, "ul.db_contacts location": encode(71)},
+			expected: up + contacts,
+		},
+		{
+			// the database is down: kamailio itself is still up
+			name:     "database error",
+			payloads: map[string][]byte{"core.uptime": uptime, "ul.db_contacts location": encode(500, "Failed to query contact count")},
+			expected: up,
+		},
+		{
+			// no response at all: the methods listed after it are scraped anyway
+			name:     "no response",
+			payloads: map[string][]byte{"core.uptime": uptime},
+			expected: up,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			address := startFakeKamailio(t, "tcp", "127.0.0.1:0", test.payloads)
+
+			// listed first on purpose: database methods must run last
+			c, err := NewCollector("tcp://"+address, time.Second, "ul.db_contacts,core.uptime", "script", promslog.NewNopLogger())
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = testutil.CollectAndCompare(c, strings.NewReader(test.expected),
+				"kamailio_core_uptime_uptime_total",
+				"kamailio_ul_db_contacts_active",
+				"kamailio_up",
+			)
+
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 func TestCollectorScrapeErrorResponse(t *testing.T) {
 	// a BINRPC error response: an int code and a string message
 	var payload bytes.Buffer
