@@ -85,6 +85,8 @@ kamcmd dlg.stats_active
 	ongoing: 512
 	all: 1338
 }
+kamcmd> ul.db_contacts location
+71
 */
 
 // Collector implements prometheus.Collector (see below).
@@ -136,6 +138,9 @@ type DMQNode struct {
 
 const (
 	namespace = "kamailio"
+
+	// table queried by "ul.db_contacts" (default table of the usrloc module)
+	usrlocTable = "location"
 )
 
 var (
@@ -155,6 +160,14 @@ var (
 		"dlg.stats_active",
 		"dmq.list_nodes",
 		"stats.fetch",
+		"ul.db_contacts",
+	}
+
+	// methods that make kamailio query its database. They run after the
+	// others and their failure is logged without failing the scrape: a
+	// database outage must not report kamailio as down.
+	databaseMethods = []string{
+		"ul.db_contacts",
 	}
 
 	metricsList = map[string][]Metric{
@@ -212,6 +225,9 @@ var (
 		},
 		"stats.fetch": {
 			NewMetricGauge("value", "Statistic value.", "stats.fetch"),
+		},
+		"ul.db_contacts": {
+			NewMetricGauge("active", "Contacts not expired in the usrloc database table.", "ul.db_contacts"),
 		},
 	}
 )
@@ -405,7 +421,7 @@ func (c *Collector) scrape(ch chan<- prometheus.Metric) error {
 		return err
 	}
 
-	for _, method := range c.Methods {
+	for _, method := range scrapeOrder(c.Methods) {
 		if _, found := metricsList[method]; !found {
 			panic("invalid method requested")
 		}
@@ -413,6 +429,11 @@ func (c *Collector) scrape(ch chan<- prometheus.Metric) error {
 		metricsScraped, err := c.scrapeMethod(conn, method)
 
 		if err != nil {
+			if slices.Contains(databaseMethods, method) {
+				c.logger.Error("cannot scrape database method", "method", method, "error", err)
+				continue
+			}
+
 			return err
 		}
 
@@ -443,12 +464,29 @@ func (c *Collector) scrape(ch chan<- prometheus.Metric) error {
 	return nil
 }
 
+// scrapeOrder returns methods with the database methods moved to the end.
+func scrapeOrder(methods []string) []string {
+	var first, last []string
+
+	for _, method := range methods {
+		if slices.Contains(databaseMethods, method) {
+			last = append(last, method)
+		} else {
+			first = append(first, method)
+		}
+	}
+
+	return append(first, last...)
+}
+
 // scrapeMethod will return metrics for one method.
 func (c *Collector) scrapeMethod(conn net.Conn, method string) (map[string][]MetricValue, error) {
 	request := []string{method}
 
 	if method == "stats.fetch" {
 		request = append(request, c.statsGroups...)
+	} else if method == "ul.db_contacts" {
+		request = append(request, usrlocTable)
 	}
 
 	records, err := fetchBINRPC(conn, request...)
@@ -474,7 +512,20 @@ func (c *Collector) scrapeMethod(conn net.Conn, method string) (map[string][]Met
 		)
 	}
 
-	// all methods implemented in this exporter return a struct
+	// "ul.db_contacts" returns a single number
+	if method == "ul.db_contacts" {
+		value, err := c.scanValue(method, binrpc.StructItem{Key: "active", Value: records[0]})
+
+		if err != nil {
+			return nil, err
+		}
+
+		return map[string][]MetricValue{
+			"active": {{Value: value, Labels: map[string]string{"table": usrlocTable}}},
+		}, nil
+	}
+
+	// all other methods implemented in this exporter return a struct
 	items, err := records[0].StructItems()
 
 	if err != nil {

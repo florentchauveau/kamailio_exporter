@@ -42,7 +42,7 @@ Flags:
   -m, --kamailio.methods="tm.stats,sl.stats,core.shmmem,core.uptime,core.tcp_info"
                                  Comma-separated list of methods to call.
                                  E.g. "tm.stats,sl.stats". Implemented:
-                                 tm.stats,sl.stats,core.shmmem,core.uptime,core.tcp_info,dispatcher.list,tls.info,dlg.stats_active,dmq.list_nodes,stats.fetch
+                                 tm.stats,sl.stats,core.shmmem,core.uptime,core.tcp_info,dispatcher.list,tls.info,dlg.stats_active,dmq.list_nodes,stats.fetch,ul.db_contacts
   -t, --kamailio.timeout=5s      Timeout for trying to get stats from kamailio.
       --kamailio.stats-groups="script"
                                  Comma-separated list of statistics groups to
@@ -139,6 +139,18 @@ If you are using the [DMQ](https://kamailio.org/docs/modules/stable/modules/dmq.
 ```
 kamailio_dmq_list_nodes_node{host="10.0.0.2",local="0",port="5090",status="active"} 1
 ```
+
+#### Registrar (usrloc)
+
+If your Kamailio is a registrar that stores its contacts in a database, you can enable `ul.db_contacts` to export the number of contacts of the `location` table that have not expired:
+
+```
+kamailio_ul_db_contacts_active{table="location"} 71
+```
+
+Kamailio runs the query (`SELECT COUNT(*)`) at each scrape, so this works in every [USRLOC](https://kamailio.org/docs/modules/stable/modules/usrloc.html) `db_mode` except 0, including `db_mode=3` where the module has no in-memory statistics. If the database does not answer, the metric is missing and the error is logged, but `kamailio_up` stays at 1. Instances sharing the table report the same number: aggregate with `max`, not `sum`.
+
+The counters of the registrar module are available with `stats.fetch` and `--kamailio.stats-groups=registrar` (`accepted_regs`, `rejected_regs`).
 
 ### Custom statistics (script stats)
 
